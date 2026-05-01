@@ -1,0 +1,130 @@
+version: "3.9"
+
+# ── KafkaChat — Real Deployment ─────────────────────────────────
+# Services:
+#   kafka       — Apache Kafka 3.7 in KRaft mode (no Zookeeper)
+#   redis       — Redis 7 with password auth + AOF persistence
+#   kafka-init  — One-shot container that creates the topic
+#   gateway     — Node.js messaging gateway (kafkajs + ioredis)
+#
+# Usage:
+#   docker compose up --build
+#   Then open http://localhost:3001 in your browser.
+
+networks:
+  kafkachat:
+    driver: bridge
+
+volumes:
+  kafka-data:
+  redis-data:
+
+services:
+
+  # ── Kafka (KRaft — no Zookeeper) ────────────────────────────
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: kafkachat-kafka
+    hostname: kafka
+    networks:
+      - kafkachat
+    ports:
+      - "9092:9092"       # external client access
+      - "9093:9093"       # controller port (internal)
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+      KAFKA_NUM_PARTITIONS: 16
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qg"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ── Redis 7 ──────────────────────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    container_name: kafkachat-redis
+    hostname: redis
+    networks:
+      - kafkachat
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server
+      --requirepass kafkachat_redis_secret
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "kafkachat_redis_secret", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Topic initialiser (runs once, then exits) ────────────────
+  kafka-init:
+    image: apache/kafka:3.7.0
+    container_name: kafkachat-kafka-init
+    networks:
+      - kafkachat
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/init/create-topics.sh"]
+    volumes:
+      - ./kafka-init:/init:ro
+    restart: "no"
+
+  # ── Gateway (Node.js) ────────────────────────────────────────
+  gateway:
+    build:
+      context: ../          # repo root — gives Dockerfile access to both
+      dockerfile: real-deployment/gateway/Dockerfile
+    container_name: kafkachat-gateway
+    hostname: gateway
+    networks:
+      - kafkachat
+    ports:
+      - "3001:3001"
+    environment:
+      GATEWAY_PORT: 3001
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_TOPIC: chat.messages
+      KAFKA_NUM_PARTITIONS: 16
+      KAFKA_CONSUMER_GROUP: chat-consumers
+      REDIS_URL: redis://:kafkachat_redis_secret@redis:6379
+      NODE_ENV: production
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3001/api/stats', r => process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped

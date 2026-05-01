@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KafkaChat — 1M+ Users Messaging System Demo</title>
+<style>
+/* ── Reset & Fonts ─────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg:        #0d1117;
+  --surface:   #161b22;
+  --surface2:  #21262d;
+  --border:    #30363d;
+  --text:      #e6edf3;
+  --text-muted:#8b949e;
+  --accent:    #58a6ff;
+  --green:     #3fb950;
+  --yellow:    #d29922;
+  --red:       #f85149;
+  --purple:    #bc8cff;
+  --orange:    #ffa657;
+  --teal:      #39d353;
+  --kafka:     #e8773c;
+  --redis:     #dc382c;
+  --node:      #68a063;
+  --ws:        #7289da;
+}
+body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; overflow-x: hidden; }
+
+/* ── Layout ─────────────────────────────────────────────── */
+.app { display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh; }
+header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; align-items: center; gap: 16px; }
+header h1 { font-size: 18px; font-weight: 700; color: var(--accent); }
+header h1 span { color: var(--text-muted); font-weight: 400; font-size: 13px; margin-left: 8px; }
+.status-pill { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 20px; background: var(--surface2); border: 1px solid var(--border); }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot.green { background: var(--green); box-shadow: 0 0 6px var(--green); animation: pulse 2s infinite; }
+.dot.red { background: var(--red); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+
+main { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; gap: 0; height: calc(100vh - 110px); }
+
+/* ── Registration Panel ──────────────────────────────────── */
+.reg-panel { grid-column: 1 / -1; background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.reg-panel label { font-size: 13px; color: var(--text-muted); }
+.reg-panel input { background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 10px; font-size: 13px; width: 160px; }
+.reg-panel input:focus { outline: none; border-color: var(--accent); }
+.btn { padding: 6px 14px; border-radius: 6px; border: none; cursor: pointer; font-size: 13px; font-weight: 600; transition: all .15s; }
+.btn-primary { background: var(--accent); color: #000; }
+.btn-primary:hover { background: #79b8ff; }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-secondary { background: var(--surface2); border: 1px solid var(--border); color: var(--text); }
+.btn-secondary:hover { border-color: var(--accent); }
+.user-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); cursor: pointer; transition: all .15s; }
+.chip.online { border-color: var(--green); color: var(--green); background: rgba(63,185,80,.1); }
+.chip.selected { background: var(--accent); color: #000; border-color: var(--accent); }
+.chip .part-badge { background: rgba(0,0,0,.3); border-radius: 3px; padding: 1px 4px; font-size: 10px; font-family: monospace; }
+
+/* ── Chat Panels ─────────────────────────────────────────── */
+.chat-column { display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.chat-column:last-child { border-right: none; }
+.chat-header { background: var(--surface); padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+.chat-header .avatar { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
+.avatar-a { background: linear-gradient(135deg, #58a6ff, #1f6feb); }
+.avatar-b { background: linear-gradient(135deg, #3fb950, #1a7f37); }
+.chat-header .info { flex: 1; }
+.chat-header .info .name { font-weight: 600; font-size: 14px; }
+.chat-header .info .sub { font-size: 11px; color: var(--text-muted); }
+.chat-messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.chat-messages::-webkit-scrollbar { width: 4px; }
+.chat-messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+.msg { max-width: 80%; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5; animation: msgIn .2s ease; }
+@keyframes msgIn { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+.msg.sent { align-self: flex-end; background: var(--accent); color: #000; border-bottom-right-radius: 3px; }
+.msg.recv { align-self: flex-start; background: var(--surface2); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+.msg .meta { font-size: 10px; margin-top: 3px; opacity: 0.65; }
+.msg.sent .meta { text-align: right; }
+.msg .latency { font-family: monospace; font-weight: 600; }
+.chat-input-area { padding: 12px 16px; background: var(--surface); border-top: 1px solid var(--border); display: flex; gap: 8px; }
+.chat-input-area select { background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.chat-input-area input { flex: 1; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
+.chat-input-area input:focus { outline: none; border-color: var(--accent); }
+.chat-input-area input::placeholder { color: var(--text-muted); }
+
+/* ── Architecture Diagram ─────────────────────────────────── */
+.arch-panel { grid-column: 1 / -1; background: var(--surface); border-top: 1px solid var(--border); height: 280px; display: flex; flex-direction: column; }
+.arch-panel-header { padding: 8px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; }
+.arch-panel-header h3 { font-size: 13px; font-weight: 600; color: var(--text-muted); letter-spacing: .05em; text-transform: uppercase; }
+.metrics-bar { display: flex; gap: 16px; margin-left: auto; }
+.metric { font-size: 11px; color: var(--text-muted); }
+.metric strong { color: var(--text); font-family: monospace; }
+.arch-body { display: flex; flex: 1; overflow: hidden; }
+.arch-diagram { flex: 1; padding: 8px 20px; display: flex; align-items: center; justify-content: center; }
+.arch-log { width: 320px; border-left: 1px solid var(--border); overflow-y: auto; font-size: 11px; font-family: monospace; }
+.arch-log::-webkit-scrollbar { width: 3px; }
+.arch-log::-webkit-scrollbar-thumb { background: var(--border); }
+.log-entry { padding: 4px 10px; border-bottom: 1px solid rgba(48,54,61,.5); display: flex; gap: 8px; align-items: flex-start; animation: logIn .2s ease; }
+@keyframes logIn { from{background:rgba(88,166,255,.15)} to{background:transparent} }
+.log-entry .log-ts { color: var(--text-muted); flex-shrink: 0; }
+.log-entry .log-msg { color: var(--text); }
+.log-entry.produced .log-msg { color: var(--node); }
+.log-entry.consumed .log-msg { color: var(--teal); }
+.log-entry.kafka .log-msg { color: var(--kafka); }
+.log-entry.redis .log-msg { color: var(--redis); }
+
+/* ── SVG Architecture Diagram ─────────────────────────────── */
+svg.arch { width: 100%; height: 100%; max-height: 220px; }
+.arch-layer { transition: filter .3s, opacity .3s; }
+.arch-layer.active { filter: drop-shadow(0 0 8px currentColor); }
+.arch-layer.dim { opacity: 0.35; }
+.flow-arrow { stroke-dasharray: 8 4; animation: flowAnim 1.5s linear infinite; opacity: 0; transition: opacity .3s; }
+.flow-arrow.active { opacity: 1; }
+@keyframes flowAnim { to { stroke-dashoffset: -24; } }
+.partition-grid { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+.partition-cell { width: 18px; height: 18px; border-radius: 3px; background: var(--surface2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 8px; font-family: monospace; color: var(--text-muted); transition: all .3s; }
+.partition-cell.active { background: var(--kafka); border-color: var(--kafka); color: #000; transform: scale(1.2); }
+.partition-cell.hot { background: rgba(232,119,60,.3); border-color: var(--kafka); }
+
+/* ── Notification toast ──────────────────────────────────── */
+.toast-container { position: fixed; top: 16px; right: 16px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; }
+.toast { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-size: 12px; max-width: 300px; animation: toastIn .2s ease; }
+@keyframes toastIn { from{transform:translateX(20px);opacity:0} to{transform:none;opacity:1} }
+.toast.success { border-color: var(--green); }
+.toast.error { border-color: var(--red); }
+.toast.info { border-color: var(--accent); }
+
+/* ── Scrollbar for messages ──────────────────────────────── */
+</style>
+</head>
+<body>
+<div class="app">
+
+<!-- Header -->
+<header>
+  <h1>⚡ KafkaChat <span>1M+ Users · 16 Partitions · 1000 msg/s Peak</span></h1>
+  <div class="status-pill" id="serverStatus">
+    <div class="dot red" id="statusDot"></div>
+    <span id="statusText">Connecting…</span>
+  </div>
+  <div class="status-pill">
+    <span>Throughput: </span>
+    <strong id="throughputVal" style="color:var(--teal);font-family:monospace;">0</strong>
+    <span> msg/s</span>
+  </div>
+  <div class="status-pill">
+    <span>Avg produce: </span>
+    <strong id="produceLatVal" style="color:var(--yellow);font-family:monospace;">—</strong>
+    <span> μs</span>
+  </div>
+</header>
+
+<!-- Main -->
+<main id="mainGrid">
+
+  <!-- Registration row -->
+  <div class="reg-panel" id="regPanel">
+    <label>Register user:</label>
+    <input type="text" id="regUsername" placeholder="e.g. Alice" maxlength="20" />
+    <button class="btn btn-primary" id="regBtn">Register &amp; Go Online</button>
+    <div style="width:1px;height:24px;background:var(--border);"></div>
+    <label>Online users:</label>
+    <div class="user-chips" id="userChips"><span style="color:var(--text-muted);font-size:12px;">None yet</span></div>
+  </div>
+
+  <!-- Chat A -->
+  <div class="chat-column" id="chatA">
+    <div class="chat-header">
+      <div class="avatar avatar-a" id="avatarA">?</div>
+      <div class="info">
+        <div class="name" id="nameA">User A</div>
+        <div class="sub" id="subA">Not logged in · Select a user above</div>
+      </div>
+      <div style="font-size:11px;color:var(--text-muted);text-align:right">
+        <div>Partition: <strong id="partA" style="color:var(--kafka);font-family:monospace;">—</strong></div>
+        <div>Session: <strong id="sessA" style="font-family:monospace;font-size:10px;">—</strong></div>
+      </div>
+    </div>
+    <div class="chat-messages" id="msgsA"></div>
+    <div class="chat-input-area">
+      <label style="font-size:12px;color:var(--text-muted);align-self:center;">To:</label>
+      <select id="recipientA" style="max-width:120px;">
+        <option value="">— pick recipient —</option>
+      </select>
+      <input type="text" id="inputA" placeholder="Type a message… (Enter to send)" disabled />
+      <button class="btn btn-primary" id="sendA" disabled>Send</button>
+    </div>
+  </div>
+
+  <!-- Chat B -->
+  <div class="chat-column" id="chatB">
+    <div class="chat-header">
+      <div class="avatar avatar-b" id="avatarB">?</div>
+      <div class="info">
+        <div class="name" id="nameB">User B</div>
+        <div class="sub" id="subB">Not logged in · Select a user above</div>
+      </div>
+      <div style="font-size:11px;color:var(--text-muted);text-align:right">
+        <div>Partition: <strong id="partB" style="color:var(--kafka);font-family:monospace;">—</strong></div>
+        <div>Session: <strong id="sessB" style="font-family:monospace;font-size:10px;">—</strong></div>
+      </div>
+    </div>
+    <div class="chat-messages" id="msgsB"></div>
+    <div class="chat-input-area">
+      <label style="font-size:12px;color:var(--text-muted);align-self:center;">To:</label>
+      <select id="recipientB" style="max-width:120px;">
+        <option value="">— pick recipient —</option>
+      </select>
+      <input type="text" id="inputB" placeholder="Type a message… (Enter to send)" disabled />
+      <button class="btn btn-primary" id="sendB" disabled>Send</button>
+    </div>
+  </div>
+
+  <!-- Architecture Panel -->
+  <div class="arch-panel">
+    <div class="arch-panel-header">
+      <h3>🏗 Architecture Flow — Live</h3>
+      <div class="metrics-bar">
+        <div class="metric">Total produced: <strong id="mTotalProd">0</strong></div>
+        <div class="metric">Total consumed: <strong id="mTotalCons">0</strong></div>
+        <div class="metric">Online: <strong id="mOnline">0</strong></div>
+        <div class="metric">Redis lookup: <strong id="mRedisLat">—</strong> μs</div>
+        <div class="metric">E2E latency: <strong id="mE2E" style="color:var(--teal);">—</strong> ms</div>
+      </div>
+    </div>
+    <div class="arch-body">
+      <!-- SVG Architecture Diagram -->
+      <div class="arch-diagram">
+        <svg class="arch" viewBox="0 0 900 180" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
+            </marker>
+            <marker id="arrowGreen" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L0,6 L8,3 z" fill="#3fb950"/>
+            </marker>
+            <filter id="glow">
+              <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+              <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+
+          <!-- ── Producer (Client A) ── -->
+          <g id="layer-producer" class="arch-layer" transform="translate(20,50)">
+            <rect width="110" height="80" rx="8" fill="#161b22" stroke="#7289da" stroke-width="2"/>
+            <text x="55" y="22" text-anchor="middle" fill="#7289da" font-size="11" font-weight="700">CLIENT A</text>
+            <text x="55" y="38" text-anchor="middle" fill="#8b949e" font-size="10">WebSocket</text>
+            <text x="55" y="52" text-anchor="middle" fill="#8b949e" font-size="9">HTTP/2 frames</text>
+            <circle cx="55" cy="68" r="5" fill="#7289da" id="prodDot"/>
+          </g>
+
+          <!-- ── Arrow: Client → Gateway ── -->
+          <line id="arrow-cg" x1="130" y1="90" x2="185" y2="90"
+            stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow)"
+            class="flow-arrow" id="flow-cg"/>
+          <text x="157" y="82" text-anchor="middle" fill="#8b949e" font-size="9">WS msg</text>
+
+          <!-- ── Gateway (Node.js) ── -->
+          <g id="layer-gateway" class="arch-layer" transform="translate(185,30)">
+            <rect width="120" height="120" rx="8" fill="#161b22" stroke="#68a063" stroke-width="2"/>
+            <text x="60" y="22" text-anchor="middle" fill="#68a063" font-size="11" font-weight="700">GATEWAY</text>
+            <text x="60" y="36" text-anchor="middle" fill="#8b949e" font-size="10">Node.js</text>
+            <text x="60" y="52" text-anchor="middle" fill="#8b949e" font-size="9">Connection Mgr</text>
+            <text x="60" y="65" text-anchor="middle" fill="#8b949e" font-size="9">Auth &amp; Routing</text>
+            <text x="60" y="78" text-anchor="middle" fill="#8b949e" font-size="9">Serialization</text>
+            <rect x="15" y="88" width="90" height="18" rx="3" fill="#21262d" stroke="#30363d"/>
+            <text x="60" y="101" text-anchor="middle" fill="#ffa657" font-size="9">HTTP/2 framing</text>
+          </g>
+
+          <!-- ── Arrow: Gateway → Redis ── -->
+          <line x1="245" y1="75" x2="330" y2="60"
+            stroke="#dc382c" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)"
+            class="flow-arrow" id="flow-gr"/>
+          <text x="285" y="58" text-anchor="middle" fill="#dc382c" font-size="9">lookup</text>
+
+          <!-- ── Redis ── -->
+          <g id="layer-redis" class="arch-layer" transform="translate(330,15)">
+            <rect width="100" height="65" rx="8" fill="#161b22" stroke="#dc382c" stroke-width="2"/>
+            <text x="50" y="20" text-anchor="middle" fill="#dc382c" font-size="11" font-weight="700">REDIS</text>
+            <text x="50" y="34" text-anchor="middle" fill="#8b949e" font-size="9">In-Memory</text>
+            <text x="50" y="46" text-anchor="middle" fill="#8b949e" font-size="9">user→partition</text>
+            <text x="50" y="58" text-anchor="middle" fill="#8b949e" font-size="9">presence store</text>
+          </g>
+
+          <!-- ── Arrow: Redis returns → Gateway ── -->
+          <path d="M330 55 C310 55 310 90 305 90" stroke="#dc382c" stroke-width="1" stroke-dasharray="3 3" fill="none"/>
+          <text x="314" y="78" text-anchor="middle" fill="#dc382c" font-size="8">partitionId</text>
+
+          <!-- ── Arrow: Gateway → Kafka ── -->
+          <line x1="305" y1="90" x2="390" y2="90"
+            stroke="#e8773c" stroke-width="2" marker-end="url(#arrow)"
+            class="flow-arrow" id="flow-gk"/>
+          <text x="348" y="82" text-anchor="middle" fill="#8b949e" font-size="9">produce</text>
+
+          <!-- ── Kafka Cluster ── -->
+          <g id="layer-kafka" class="arch-layer" transform="translate(390,20)">
+            <rect width="160" height="140" rx="8" fill="#161b22" stroke="#e8773c" stroke-width="2"/>
+            <text x="80" y="20" text-anchor="middle" fill="#e8773c" font-size="11" font-weight="700">KAFKA CLUSTER</text>
+            <text x="80" y="33" text-anchor="middle" fill="#8b949e" font-size="9">3 brokers · 16 partitions</text>
+            <text x="80" y="46" text-anchor="middle" fill="#8b949e" font-size="9">topic: chat.messages</text>
+            <!-- Partition grid (4x4) -->
+            <g id="partGrid" transform="translate(16, 55)">
+            </g>
+            <text x="80" y="130" text-anchor="middle" fill="#e8773c" font-size="9">murmur2(userId) % 16</text>
+          </g>
+
+          <!-- ── Arrow: Kafka → Consumer ── -->
+          <line x1="550" y1="90" x2="620" y2="90"
+            stroke="#3fb950" stroke-width="2" marker-end="url(#arrowGreen)"
+            class="flow-arrow" id="flow-kc"/>
+          <text x="585" y="82" text-anchor="middle" fill="#8b949e" font-size="9">poll/consume</text>
+
+          <!-- ── Consumer ── -->
+          <g id="layer-consumer" class="arch-layer" transform="translate(620,30)">
+            <rect width="120" height="120" rx="8" fill="#161b22" stroke="#3fb950" stroke-width="2"/>
+            <text x="60" y="22" text-anchor="middle" fill="#3fb950" font-size="11" font-weight="700">CONSUMER</text>
+            <text x="60" y="36" text-anchor="middle" fill="#8b949e" font-size="10">Node.js</text>
+            <text x="60" y="50" text-anchor="middle" fill="#8b949e" font-size="9">Poll: 20ms interval</text>
+            <text x="60" y="63" text-anchor="middle" fill="#8b949e" font-size="9">Offset commits</text>
+            <text x="60" y="76" text-anchor="middle" fill="#8b949e" font-size="9">Deserialize frame</text>
+            <rect x="15" y="86" width="90" height="18" rx="3" fill="#21262d" stroke="#30363d"/>
+            <text x="60" y="99" text-anchor="middle" fill="#ffa657" font-size="9">consumer group</text>
+          </g>
+
+          <!-- ── Arrow: Consumer → Client B ── -->
+          <line x1="740" y1="90" x2="800" y2="90"
+            stroke="#3fb950" stroke-width="2" marker-end="url(#arrowGreen)"
+            class="flow-arrow" id="flow-cb"/>
+          <text x="770" y="82" text-anchor="middle" fill="#8b949e" font-size="9">WS push</text>
+
+          <!-- ── Consumer (Client B) ── -->
+          <g id="layer-recipient" class="arch-layer" transform="translate(800,50)">
+            <rect width="90" height="80" rx="8" fill="#161b22" stroke="#3fb950" stroke-width="2"/>
+            <text x="45" y="22" text-anchor="middle" fill="#3fb950" font-size="11" font-weight="700">CLIENT B</text>
+            <text x="45" y="36" text-anchor="middle" fill="#8b949e" font-size="10">WebSocket</text>
+            <text x="45" y="50" text-anchor="middle" fill="#8b949e" font-size="9">receives msg</text>
+            <circle cx="45" cy="66" r="5" fill="#3fb950" id="recipDot"/>
+          </g>
+
+          <!-- Active partition highlight box -->
+          <g id="activePartLabel" opacity="0">
+            <rect x="388" y="155" width="165" height="18" rx="3" fill="rgba(232,119,60,0.2)" stroke="#e8773c"/>
+            <text id="activePartText" x="470" y="168" text-anchor="middle" fill="#e8773c" font-size="10">Partition — · Offset —</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Log Panel -->
+      <div class="arch-log" id="archLog">
+        <div style="padding:8px 10px;color:var(--text-muted);border-bottom:1px solid var(--border);">
+          Message trace log
+        </div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+</div>
+
+<!-- Toast container -->
+<div class="toast-container" id="toastContainer"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  KafkaChat Frontend — Demo Application
+// ═══════════════════════════════════════════════════════════════
+
+const WS_URL = 'ws://localhost:3001';
+const API_URL = 'http://localhost:3001';
+
+// ── State ──────────────────────────────────────────────────────
+const state = {
+  userA: null,   // { userId, username, partitionId, sessionId, ws }
+  userB: null,
+  allUsers: [],
+  pendingAcks: new Map(),  // messageId → { ts, panelId }
+};
+
+// ── Toast ──────────────────────────────────────────────────────
+function toast(msg, type = 'info', dur = 3000) {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = msg;
+  document.getElementById('toastContainer').appendChild(el);
+  setTimeout(() => el.remove(), dur);
+}
+
+// ── Architecture animation ─────────────────────────────────────
+const LAYERS = ['layer-producer','layer-gateway','layer-redis','layer-kafka','layer-consumer','layer-recipient'];
+const FLOWS  = ['flow-cg','flow-gr','flow-gk','flow-kc','flow-cb'];
+
+let animTimer = null;
+function animateFlow(partitionId, offset) {
+  // Clear previous
+  LAYERS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.classList.remove('active','dim'); }
+  });
+  FLOWS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('active');
+  });
+
+  const sequence = [
+    { layer: 'layer-producer',  flow: 'flow-cg', delay: 0   },
+    { layer: 'layer-gateway',   flow: 'flow-gr', delay: 100 },
+    { layer: 'layer-redis',     flow: null,       delay: 200 },
+    { layer: 'layer-gateway',   flow: 'flow-gk', delay: 350 },
+    { layer: 'layer-kafka',     flow: 'flow-kc', delay: 450 },
+    { layer: 'layer-consumer',  flow: 'flow-cb', delay: 600 },
+    { layer: 'layer-recipient', flow: null,       delay: 750 },
+  ];
+
+  // Highlight active partition
+  if (partitionId !== undefined) {
+    const label = document.getElementById('activePartLabel');
+    const text  = document.getElementById('activePartText');
+    if (label && text) {
+      label.setAttribute('opacity', '1');
+      text.textContent = `Partition ${partitionId} · Offset ${offset ?? '?'}`;
+    }
+    highlightPartition(partitionId);
+  }
+
+  sequence.forEach(({ layer, flow, delay }) => {
+    setTimeout(() => {
+      // Dim all, activate current
+      LAYERS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('dim', id !== layer);
+      });
+      const layerEl = document.getElementById(layer);
+      if (layerEl) layerEl.classList.add('active');
+      if (flow) {
+        const flowEl = document.getElementById(flow);
+        if (flowEl) flowEl.classList.add('active');
+      }
+    }, delay);
+  });
+
+  // Clear after animation
+  clearTimeout(animTimer);
+  animTimer = setTimeout(() => {
+    LAYERS.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.classList.remove('active','dim'); }
+    });
+    FLOWS.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('active');
+    });
+  }, 1400);
+}
+
+// ── Build partition grid in SVG ────────────────────────────────
+function buildPartitionGrid() {
+  const g = document.getElementById('partGrid');
+  if (!g) return;
+  g.innerHTML = '';
+  for (let i = 0; i < 16; i++) {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    const x = col * 32;
+    const y = row * 18;
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('id', `part-rect-${i}`);
+    rect.setAttribute('x', x);
+    rect.setAttribute('y', y);
+    rect.setAttribute('width', 28);
+    rect.setAttribute('height', 14);
+    rect.setAttribute('rx', 2);
+    rect.setAttribute('fill', '#21262d');
+    rect.setAttribute('stroke', '#30363d');
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text.setAttribute('x', x + 14);
+    text.setAttribute('y', y + 10);
+    text.setAttribute('text-anchor', 'middle');
+    text.setAttribute('fill', '#8b949e');
+    text.setAttribute('font-size', '8');
+    text.setAttribute('font-family', 'monospace');
+    text.textContent = i;
+    g.appendChild(rect);
+    g.appendChild(text);
+  }
+}
+
+const partitionCounts = new Array(16).fill(0);
+function highlightPartition(id) {
+  partitionCounts[id] = (partitionCounts[id] || 0) + 1;
+  const rect = document.getElementById(`part-rect-${id}`);
+  if (!rect) return;
+  rect.setAttribute('fill', '#e8773c');
+  rect.setAttribute('stroke', '#e8773c');
+  setTimeout(() => {
+    const heat = Math.min(partitionCounts[id] / 10, 1);
+    const r = Math.floor(33 + heat * (232 - 33));
+    const g2 = Math.floor(26 + heat * (119 - 26));
+    const b = Math.floor(29 + heat * (60 - 29));
+    rect.setAttribute('fill', `rgb(${r},${g2},${b})`);
+    rect.setAttribute('stroke', '#e8773c');
+  }, 600);
+}
+
+// ── Add message log entry ──────────────────────────────────────
+function addLogEntry(type, html) {
+  const log = document.getElementById('archLog');
+  const ts = new Date().toTimeString().slice(0,8);
+  const div = document.createElement('div');
+  div.className = `log-entry ${type}`;
+  div.innerHTML = `<span class="log-ts">${ts}</span><span class="log-msg">${html}</span>`;
+  log.insertBefore(div, log.children[1]);
+  while (log.children.length > 60) log.removeChild(log.lastChild);
+}
+
+// ── WebSocket connection for a user panel ─────────────────────
+function createUserConnection(userId, username, panelId) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(WS_URL);
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: 'auth', userId, username }));
+    };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      handleMessage(msg, panelId, ws, { userId, username });
+      if (msg.type === 'auth_ok') {
+        resolve({ ...msg, ws });
+      }
+    };
+    ws.onerror = () => reject(new Error('WebSocket connection failed'));
+    ws.onclose = () => {
+      const suffix = panelId === 'A' ? 'A' : 'B';
+      document.getElementById(`sub${suffix}`).textContent = 'Disconnected';
+      addLogEntry('redis', `⚠ ${username} disconnected`);
+    };
+  });
+}
+
+// ── Handle incoming WS messages ────────────────────────────────
+function handleMessage(msg, panelId, ws, userInfo) {
+  switch (msg.type) {
+
+    case 'auth_ok': {
+      const suffix = panelId;
+      document.getElementById(`name${suffix}`).textContent = msg.username;
+      document.getElementById(`avatar${suffix}`).textContent = msg.username[0].toUpperCase();
+      document.getElementById(`sub${suffix}`).textContent = `Online · Session ${msg.sessionId.slice(0,8)}`;
+      document.getElementById(`part${suffix}`).textContent = msg.partitionId;
+      document.getElementById(`sess${suffix}`).textContent = msg.sessionId.slice(0,8);
+      document.getElementById(`input${suffix}`).disabled = false;
+      document.getElementById(`send${suffix}`).disabled = false;
+
+      // Populate user list
+      updateAllUsers(msg.onlineUsers);
+
+      addLogEntry('redis', `✓ ${msg.username} authenticated → partition <strong>${msg.partitionId}</strong>`);
+      toast(`<strong>${msg.username}</strong> is online (partition ${msg.partitionId})`, 'success');
+      break;
+    }
+
+    case 'message': {
+      // Received a message
+      const suffix = panelId;
+      const fromSelf = msg.fromUserId === (panelId === 'A' ? state.userA?.userId : state.userB?.userId);
+      addChatMessage(suffix, {
+        text: msg.content,
+        sent: false,
+        from: msg.fromUsername,
+        latencyMs: msg._meta?.e2eLatencyMs,
+        partitionId: msg._meta?.partitionId,
+        offset: msg._meta?.offset,
+        ts: msg.timestamp,
+      });
+      addLogEntry('consumed', `↙ delivered to <strong>${userInfo.username}</strong>: "${msg.content.slice(0,30)}" · ${msg._meta?.e2eLatencyMs}ms e2e`);
+      updateMetric('mE2E', msg._meta?.e2eLatencyMs?.toFixed(1) ?? '—');
+      break;
+    }
+
+    case 'send_ack': {
+      // Message accepted by gateway and written to Kafka
+      const ack = state.pendingAcks.get(msg.messageId);
+      if (ack) {
+        state.pendingAcks.delete(msg.messageId);
+        addLogEntry('kafka', `✓ Kafka P${msg.partitionId}@${msg.offset} · Redis: ${msg.redisLookupUs}μs · Kafka write: ${msg.kafkaWriteUs}μs`);
+      }
+      break;
+    }
+
+    case 'delivery_ack': {
+      addLogEntry('consumed', `✓ Delivered (${msg.status}) · e2e ${msg.e2eLatencyMs}ms · P${msg.partitionId}@${msg.offset}`);
+      break;
+    }
+
+    case 'arch_trace': {
+      // Animate the architecture diagram
+      animateFlow(msg.partitionId, msg.offset);
+      const stages = msg.stages;
+      const gateMs = stages.gatewayIn ? (stages.gatewayIn - stages.produced) : 0;
+      addLogEntry('produced', `⬆ ${msg.fromUserId.slice(0,8)}→${msg.toUserId.slice(0,8)} P${msg.partitionId} · e2e <strong>${msg.e2eLatencyMs}ms</strong>`);
+      break;
+    }
+
+    case 'stats': {
+      updateMetric('throughputVal', msg.kafka.throughputMsgSec);
+      updateMetric('produceLatVal', parseFloat(msg.kafka.avgProduceLatencyUs).toFixed(1));
+      updateMetric('mTotalProd', msg.kafka.totalProduced);
+      updateMetric('mTotalCons', msg.kafka.totalConsumed);
+      updateMetric('mOnline', msg.redis.onlineUsers);
+      updateMetric('mRedisLat', msg.redis.avgLookupLatencyUs);
+      break;
+    }
+
+    case 'users_list':
+    case 'user_online':
+    case 'user_offline': {
+      if (msg.users) updateAllUsers(msg.users);
+      else if (msg.type === 'user_online') {
+        addLogEntry('redis', `🟢 ${msg.username} came online → P${msg.partitionId}`);
+        // refresh users
+        fetchUsers();
+      } else if (msg.type === 'user_offline') {
+        addLogEntry('redis', `🔴 ${msg.username} went offline`);
+        fetchUsers();
+      }
+      break;
+    }
+  }
+}
+
+function updateMetric(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+// ── Add a chat message to a panel ─────────────────────────────
+function addChatMessage(panelId, { text, sent, from, latencyMs, partitionId, offset, ts }) {
+  const container = document.getElementById(`msgs${panelId}`);
+  const div = document.createElement('div');
+  div.className = `msg ${sent ? 'sent' : 'recv'}`;
+  const time = new Date(ts || Date.now()).toTimeString().slice(0, 8);
+  const latStr = latencyMs != null ? `<span class="latency">${latencyMs}ms</span>` : '';
+  const partStr = partitionId != null ? ` · P<strong>${partitionId}</strong>@${offset}` : '';
+  div.innerHTML = `
+    ${!sent ? `<div style="font-size:11px;color:var(--text-muted);margin-bottom:3px;">${from}</div>` : ''}
+    ${text}
+    <div class="meta">${time}${partStr} ${latStr}</div>
+  `;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+// ── Send message from a panel ──────────────────────────────────
+function sendMessage(panelId) {
+  const user = panelId === 'A' ? state.userA : state.userB;
+  if (!user || !user.ws) return toast('Not connected', 'error');
+
+  const inputEl    = document.getElementById(`input${panelId}`);
+  const recipientEl = document.getElementById(`recipient${panelId}`);
+  const content    = inputEl.value.trim();
+  const recipientId = recipientEl.value;
+
+  if (!content) return;
+  if (!recipientId) return toast('Select a recipient', 'error');
+
+  const messageId = crypto.randomUUID();
+  state.pendingAcks.set(messageId, { ts: Date.now(), panelId });
+
+  user.ws.send(JSON.stringify({
+    type: 'send_message',
+    messageId,
+    recipientId,
+    content,
+  }));
+
+  // Show in sender panel immediately
+  addChatMessage(panelId, {
+    text: content,
+    sent: true,
+    ts: Date.now(),
+  });
+
+  inputEl.value = '';
+  addLogEntry('produced', `⬆ Sending: "${content.slice(0, 30)}" → ${recipientId.slice(0, 8)}`);
+}
+
+// ── Update user list ───────────────────────────────────────────
+function updateAllUsers(users) {
+  state.allUsers = users || [];
+  renderUserChips();
+  updateRecipientDropdowns();
+}
+
+function renderUserChips() {
+  const container = document.getElementById('userChips');
+  container.innerHTML = '';
+  if (!state.allUsers.length) {
+    container.innerHTML = '<span style="color:var(--text-muted);font-size:12px;">None yet</span>';
+    return;
+  }
+  state.allUsers.forEach(u => {
+    const chip = document.createElement('div');
+    const isA = state.userA?.userId === u.userId;
+    const isB = state.userB?.userId === u.userId;
+    chip.className = `chip ${u.online ? 'online' : ''} ${isA || isB ? 'selected' : ''}`;
+    chip.innerHTML = `
+      <div class="dot ${u.online ? 'green' : 'red'}"></div>
+      ${u.username}
+      <span class="part-badge">P${u.partitionId}</span>
+    `;
+    container.appendChild(chip);
+  });
+}
+
+function updateRecipientDropdowns() {
+  ['A', 'B'].forEach(panelId => {
+    const sel = document.getElementById(`recipient${panelId}`);
+    const current = sel.value;
+    const self = panelId === 'A' ? state.userA : state.userB;
+    sel.innerHTML = '<option value="">— pick recipient —</option>';
+    state.allUsers.forEach(u => {
+      if (self && u.userId === self.userId) return; // don't show self
+      const opt = document.createElement('option');
+      opt.value = u.userId;
+      opt.textContent = `${u.username} (P${u.partitionId})`;
+      sel.appendChild(opt);
+    });
+    if (current) sel.value = current;
+  });
+}
+
+// ── Fetch users from API ───────────────────────────────────────
+async function fetchUsers() {
+  try {
+    const res = await fetch(`${API_URL}/api/users`);
+    const users = await res.json();
+    updateAllUsers(users);
+  } catch (_) {}
+}
+
+// ── Register & connect ─────────────────────────────────────────
+let nextPanel = 'A'; // first registration goes to A, second to B
+
+document.getElementById('regBtn').addEventListener('click', async () => {
+  const username = document.getElementById('regUsername').value.trim();
+  if (!username) return toast('Enter a username', 'error');
+
+  try {
+    // 1. Register via HTTP API
+    const res = await fetch(`${API_URL}/api/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+    });
+    const { userId, partitionId } = await res.json();
+
+    // 2. Pick which panel
+    const panelId = nextPanel;
+    if (panelId === 'A' && state.userA) {
+      toast('Panel A is already taken. Register another user for Panel B.', 'info');
+      nextPanel = 'B';
+      return;
+    }
+    if (panelId === 'B' && state.userB) {
+      toast('Both panels are occupied. Refresh to reset.', 'error');
+      return;
+    }
+
+    // 3. Connect via WebSocket
+    const authInfo = await createUserConnection(userId, username, panelId);
+
+    if (panelId === 'A') {
+      state.userA = { userId, username, partitionId, sessionId: authInfo.sessionId, ws: authInfo.ws };
+      nextPanel = 'B';
+    } else {
+      state.userB = { userId, username, partitionId, sessionId: authInfo.sessionId, ws: authInfo.ws };
+    }
+
+    document.getElementById('regUsername').value = '';
+    renderUserChips();
+    updateRecipientDropdowns();
+
+  } catch (err) {
+    toast(`Error: ${err.message}`, 'error');
+  }
+});
+
+// Enter key to register
+document.getElementById('regUsername').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('regBtn').click();
+});
+
+// Send handlers
+['A', 'B'].forEach(panelId => {
+  document.getElementById(`send${panelId}`).addEventListener('click', () => sendMessage(panelId));
+  document.getElementById(`input${panelId}`).addEventListener('keydown', e => {
+    if (e.key === 'Enter') sendMessage(panelId);
+  });
+});
+
+// ── Server connection status ───────────────────────────────────
+async function checkServerStatus() {
+  try {
+    const res = await fetch(`${API_URL}/api/stats`);
+    if (res.ok) {
+      document.getElementById('statusDot').className = 'dot green';
+      document.getElementById('statusText').textContent = 'Server online';
+      return true;
+    }
+  } catch (_) {
+    document.getElementById('statusDot').className = 'dot red';
+    document.getElementById('statusText').textContent = 'Server offline — run: node backend/gateway.js';
+  }
+  return false;
+}
+
+// ── Init ──────────────────────────────────────────────────────
+buildPartitionGrid();
+checkServerStatus();
+setInterval(checkServerStatus, 5000);
+fetchUsers();
+
+// Welcome log entries
+addLogEntry('redis', '🚀 KafkaChat demo initialized');
+addLogEntry('produced', '📋 Architecture: Node.js → Redis → Kafka (16 partitions) → Consumer → WebSocket');
+addLogEntry('kafka', '⚙ murmur2(userId) % 16 → partition assignment');
+</script>
+</body>
+</html>
